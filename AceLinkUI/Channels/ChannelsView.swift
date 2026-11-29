@@ -1036,6 +1036,8 @@ struct ChannelDetailView: View {
     @State private var matchingLink: StreamLink?
     /// Where a ⇧-click range starts.
     @State private var anchor: UUID?
+    /// A link double-clicked while another plays on the Mac: asks whether to add or replace.
+    @State private var pendingPlay: StreamLink?
 
     /// The names of the links a drag from `link` carries, in list order.
     private func dragNames(for link: StreamLink) -> [String] {
@@ -1170,6 +1172,10 @@ struct ChannelDetailView: View {
                                 onPlay: {
                                     if NSEvent.modifierFlags.contains(.option) {
                                         actions.playAlongside(link)
+                                    } else if !status.playingLinkIDs.isEmpty,
+                                              !status.playingLinkIDs.contains(link.id),
+                                              !status.isBusy {
+                                        pendingPlay = link
                                     } else {
                                         onPlay(link)
                                     }
@@ -1280,6 +1286,21 @@ struct ChannelDetailView: View {
                     .background(OutsideClickMonitor { selection = [] })
                     .sheet(item: $matchingLink) { link in
                         EPGMatchSheet(link: link) { matchingLink = nil }
+                    }
+                    .alert(
+                        "Play \"\(pendingPlay?.name ?? "")\"?",
+                        isPresented: Binding(
+                            get: { pendingPlay != nil },
+                            set: { if !$0 { pendingPlay = nil } }
+                        ),
+                        presenting: pendingPlay
+                    ) { link in
+                        Button("Add") { actions.playAlongside(link) }
+                            .keyboardShortcut(.defaultAction)
+                        Button("Replace") { onPlay(link) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { _ in
+                        Text("Add it in another player window, or replace what's playing on this Mac?")
                     }
                     .onAppear { reveal(with: proxy) }
                     .onChange(of: revealLinkID) { _ in reveal(with: proxy) }

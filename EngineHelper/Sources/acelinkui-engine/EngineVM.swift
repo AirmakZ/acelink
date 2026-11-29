@@ -171,7 +171,7 @@ final class EngineVM: @unchecked Sendable {
             hosts.entries.append(.init(ipAddress: address, hostnames: ["acelink"]))
             config.hosts = hosts
             config.interfaces = [interface]
-            config.dns = DNS(nameservers: [gateway.description])
+            config.dns = DNS(nameservers: Self.nameservers(gateway: gateway.description))
             config.mounts += [
                 // The engine reads its hardware id from here and fails without it, which
                 // shows up as "Cannot get stream title" (blaise-io/acelink#100).
@@ -209,6 +209,22 @@ final class EngineVM: @unchecked Sendable {
 
     /// AceLinkUI stops the engine with SIGTERM. If AceLinkUI crashes or is killed,
     /// the engine goes away with it instead of keeping the ports taken.
+    /// The gateway forwards the VM's DNS to the Mac's resolvers, but it can't reach a
+    /// resolver on the Mac's loopback: Cloudflare WARP (127.0.2.2), NextDNS, dnscrypt-proxy…
+    /// Every lookup in the VM then fails, so in that case it uses public DNS instead.
+    private static func nameservers(gateway: String) -> [String] {
+        let resolvConf = (try? String(contentsOfFile: "/etc/resolv.conf", encoding: .utf8)) ?? ""
+        let hostServers = resolvConf.split(separator: "\n").compactMap { line -> String? in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            return fields.count >= 2 && fields[0] == "nameserver" ? String(fields[1]) : nil
+        }
+        let onLoopback = { (server: String) in server.hasPrefix("127.") || server == "::1" }
+        guard !hostServers.isEmpty, hostServers.allSatisfy(onLoopback) else { return [gateway] }
+        print("The Mac's DNS is on its loopback (\(hostServers.joined(separator: ", "))); "
+            + "the VM uses 1.1.1.1 instead.")
+        return ["1.1.1.1", "1.0.0.1"]
+    }
+
     private func stopOnSignalsAndParentExit() {
         for sig in [SIGTERM, SIGINT] {
             signal(sig, SIG_IGN)
